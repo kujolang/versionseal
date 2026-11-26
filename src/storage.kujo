@@ -1,4 +1,4 @@
-from src.common import get, parse_object, safe_id, valid_timestamp, utf8_size
+from src.common import get, parse_object, read_json_object, safe_id, valid_timestamp, utf8_size
 
 // path_is_symlink uses lstat and errors on an absent path in Kujo 1.x.
 export func is_symlink(path) {
@@ -28,6 +28,38 @@ export func validate_state_path(path) {
     return ""
 }
 
+export func safe_export_path(state, output) {
+    if is_symlink(output) { return false }
+    // Atomic writes need an existing parent. Resolve it before comparing
+    // paths so a directory alias cannot place an export inside state.
+    output_parent := dirname(output)
+    if output_parent == "" { output_parent = "." }
+    state_parent := dirname(state)
+    if state_parent == "" { state_parent = "." }
+    try {
+        destination := join_path(path_absolute(output_parent), basename(output))
+        boundary := ""
+        if path_is_dir(state) { boundary = path_absolute(state) }
+        else if path_is_dir(state_parent) { boundary = join_path(path_absolute(state_parent), basename(state)) }
+        if boundary == "" { return true }
+        // Windows canonical paths carry the native extended-path prefix.
+        // A backslash in a POSIX filename remains a literal character.
+        if starts_with(boundary, "\\\\?\\") {
+            destination = lower(replace_str(destination, "\\", "/"))
+            boundary = lower(replace_str(boundary, "\\", "/"))
+        }
+        if destination == boundary { return false }
+        prefix := boundary
+        if !ends_with(prefix, "/") { prefix = prefix + "/" }
+        if destination == prefix + "metadata.json" { return false }
+        for directory in ["records","history","locks"] {
+            managed := prefix + directory
+            if destination == managed || starts_with(destination, managed + "/") { return false }
+        }
+        return true
+    } except error { return false }
+}
+
 export func records_dir(state) { return join_path(state, "records") }
 export func history_dir(state) { return join_path(state, "history") }
 func locks_dir(state) { return join_path(state, "locks") }
@@ -46,9 +78,11 @@ export func initialize(state, metadata) {
     if file_exists(path) {
         if path_is_symlink(path) || !path_is_file(path) { return {"ok": false, "code": "unsafe_state", "error": "metadata must be a regular non-symlink file"} }
         if file_size(path) > 65536 { return {"ok": false, "code": "metadata_too_large", "error": "metadata exceeds 64 KiB"} }
-        parsed := parse_object(read_file(path), "state metadata"); if !parsed["ok"] { return parsed }
+        parsed := read_json_object(path, 65536, "state metadata"); if !parsed["ok"] { return parsed }
         existing := parsed["value"]
-        if get(existing, "tool", "") != get(metadata, "tool", "") || get(existing, "contract_version", "") != get(metadata, "contract_version", "") { return {"ok": false, "code": "incompatible_state", "error": "state metadata belongs to an incompatible tool or contract"} }
+        contract := get(existing, "contract_version", "")
+        if has_key(existing, "contract_version") == 0 && get(existing, "schema_version", "") == "1.0.0" && get(existing, "tool_version", "") == "0.1.0" { contract = "1.0.0" }
+        if get(existing, "tool", "") != get(metadata, "tool", "") || contract != get(metadata, "contract_version", "") { return {"ok": false, "code": "incompatible_state", "error": "state metadata belongs to an incompatible tool or contract"} }
     }
     return {"ok": true, "value": {"state": state, "initialized": true}}
 }
@@ -85,7 +119,7 @@ func read_intent(state, id) {
     intent_file := lock_path(state, id)
     if !path_is_file(intent_file) || is_symlink(intent_file) { return {"ok": false, "code": "unrecoverable_lock", "error": "lock is missing, legacy, or not a regular file"} }
     if file_size(intent_file) > 4194304 { return {"ok": false, "code": "intent_too_large", "error": "write intent exceeds 4 MiB"} }
-    parsed_intent := parse_object(read_file(intent_file), "write intent"); if !parsed_intent["ok"] { return {"ok": false, "code": "unrecoverable_lock", "error": "lock does not contain a valid write intent"} }
+    parsed_intent := read_json_object(intent_file, 4194304, "write intent"); if !parsed_intent["ok"] { return {"ok": false, "code": "unrecoverable_lock", "error": "lock does not contain a valid write intent"} }
     intent_document := parsed_intent["value"]; intent_contents := get(intent_document, "record_text", null)
     if get(intent_document, "schema_version", "") != "1.0.0" || get(intent_document, "kind", "") != "record.create" || type(intent_contents) != "string" { return {"ok": false, "code": "invalid_intent", "error": "unsupported write intent"} }
     if utf8_size(intent_contents) > 1048576 || sha256(intent_contents) != get(intent_document, "record_sha256", "") { return {"ok": false, "code": "invalid_intent", "error": "write intent size or checksum mismatch"} }
@@ -100,8 +134,11 @@ func read_intent(state, id) {
 func inspect_member(path, contents) {
     if is_symlink(path) { return {"ok": false, "code": "recovery_conflict", "error": "transaction member is a symlink"} }
     if !file_exists(path) { return {"ok": true, "exists": false} }
-    if !path_is_file(path) || file_size(path) != utf8_size(contents) { return {"ok": false, "code": "recovery_conflict", "error": "transaction member differs from original intent"} }
-    if read_file(path) != contents { return {"ok": false, "code": "recovery_conflict", "error": "transaction member differs from original intent"} }
+    expected_bytes := utf8_size(contents)
+    if !path_is_file(path) || file_size(path) != expected_bytes { return {"ok": false, "code": "recovery_conflict", "error": "transaction member differs from original intent"} }
+    stored := null
+    try { stored = text_file_read(path, expected_bytes) } except error { stored = null }
+    if stored != contents { return {"ok": false, "code": "recovery_conflict", "error": "transaction member differs from original intent"} }
     return {"ok": true, "exists": true}
 }
 
@@ -202,9 +239,13 @@ export func load_record(state, id) {
             if file_exists(pending_path) || is_symlink(pending_path) { return {"ok": false, "code": "write_incomplete", "error": "record has an incomplete or conflicting write intent"} }
         }
     }
-    contents := read_file(path); parsed := parse_object(contents, "record " + id); if !parsed["ok"] { return parsed }
+    contents := ""
+    try { contents = text_file_read(path, 1048576) } except error {
+        return {"ok": false, "code": "read_failed", "error": "record could not be read safely: " + id}
+    }
+    parsed := parse_object(contents, "record " + id); if !parsed["ok"] { return parsed }
     if get(parsed["value"], "id", "") != id { return {"ok": false, "code": "id_mismatch", "error": "record id does not match filename"} }
-    return {"ok": true, "value": parsed["value"], "checksum": sha256(contents), "bytes": record_size}
+    return {"ok": true, "value": parsed["value"], "checksum": sha256(contents), "bytes": utf8_size(contents)}
 }
 
 export func list_records(state, kind, after, limit) {

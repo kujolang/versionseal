@@ -14,4 +14,19 @@ dangling_state:=root+"-dangling";create_dir(dangling_state)
 dangling:=spawn_process(["ln","-s","../"+basename(root)+"-absent",dangling_state+"/metadata.json"],{"timeout_ms":5000,"max_output_bytes":4096})
 check(dangling.exitcode==0,"native dangling symlink fixture created");if dangling.exitcode==0{check(!dispatch("init",opts(["--state",dangling_state]))["ok"],"dangling metadata symlink rejected")}
 
+// Refuse ambiguous export destinations before opening any output.
+state_output := root + "/records/export.json"
+refused := dispatch("export", opts(["--state",root,"--output",state_output,"--force"]))
+check(refused["code"] == "unsafe_output" && !file_exists(state_output), "force export keeps output outside state")
+export_alias := root + "-export-alias"
+alias_link := spawn_process(["ln","-s",basename(root),export_alias],{"timeout_ms":5000,"max_output_bytes":4096})
+check(alias_link.exitcode == 0, "export alias fixture created")
+if alias_link.exitcode == 0 {
+    refused = dispatch("export", opts(["--state",root,"--output",export_alias+"/records/export.json","--force"]))
+    check(refused["code"] == "unsafe_output" && !file_exists(state_output), "canonical parent blocks aliased state output")
+}
+safe_output := root + "-export.json"
+check(dispatch("export",opts(["--state",root,"--output",safe_output]))["ok"],"external export remains available")
+check(dispatch("export",opts(["--state",root,"--output",safe_output,"--force"]))["ok"],"force may replace an external output")
+
 print(to_string(pass)+" passed; "+to_string(fail)+" failed");if fail>0{exit(1)}
