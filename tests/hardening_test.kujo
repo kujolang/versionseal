@@ -11,4 +11,7 @@ check(!evaluate_approval_policy({"quorum":2},[decisions[0],decisions[0]])["appro
 revoked := [{"id":"approval-one","record_type":"revoke","origin_host":"host-a","replica_version":1}]
 check(!merge_replicas(revoked,right)["ok"],"divergent equal-version revocations conflict")
 check(!merge_replicas(left,[{"id":"approval-one","origin_host":"host-b","replica_version":"2"}])["ok"],"replica version is an integer")
+check(!verify_signature({}, fixture["signature"], fixture)["ok"], "signature rejects non-text message")
+bad_key := {"offline":true,"algorithm":"rsa-sha256","public_key":"fixture invalid PEM"}
+check(!verify_signature(fixture["message"],fixture["signature"],bad_key)["ok"], "invalid RSA key returns a failure")
 check(contention_result("macos",32,32)["ok"],"contention receipt");print(to_string(pass)+" passed; "+to_string(fail)+" failed");if fail>0{exit(1)}

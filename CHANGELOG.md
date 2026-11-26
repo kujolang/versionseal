@@ -1,5 +1,12 @@
 # Changelog
 
+## Unreleased
+
+- Protect the selected state’s records, history, locks, and metadata from export writes, even with `--force`.
+- Use bounded regular-file reads and derive artifact length and checksum from the same opened file.
+- Verify original 0.1.0 approval record IDs and types using their released format.
+- Contain malformed verifier input and deduplicate policy decisions by actor and role.
+
 ## 0.3.0 - 2026-09-23
 
 ### Added
