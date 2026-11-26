@@ -11,8 +11,11 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
+        with:
+          persist-credentials: false
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
         with:
+          persist-credentials: false
           repository: kujolang/kujo
           ref: ${{ env.KUJO_COMMIT }}
           path: .runtime/kujo
@@ -20,7 +23,7 @@ jobs:
         with:
           toolchain: stable
       - name: Build pinned Kujo runtime
-        run: cargo build --release --manifest-path .runtime/kujo/Cargo.toml
+        run: cargo build --locked --release --manifest-path .runtime/kujo/Cargo.toml
       - name: Validate
         env:
           KUJO_BIN: ${{ github.workspace }}/.runtime/kujo/target/release/kujo
@@ -33,8 +36,11 @@ jobs:
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
+        with:
+          persist-credentials: false
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
         with:
+          persist-credentials: false
           repository: kujolang/kujo
           ref: ${{ env.KUJO_COMMIT }}
           path: .runtime/kujo
@@ -47,7 +53,7 @@ jobs:
         run: |
           echo "VCPKG_ROOT=$env:VCPKG_INSTALLATION_ROOT" >> $env:GITHUB_ENV
           vcpkg install openssl:x64-windows-static-md
-      - run: cargo build --release --manifest-path .runtime/kujo/Cargo.toml
+      - run: cargo build --locked --release --manifest-path .runtime/kujo/Cargo.toml
       - shell: bash
         env:
           KUJO_BIN: ${{ github.workspace }}/.runtime/kujo/target/release/kujo
