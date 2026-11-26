@@ -38,6 +38,7 @@ export func safe_export_path(state, output) {
     if state_parent == "" { state_parent = "." }
     try {
         destination := join_path(path_absolute(output_parent), basename(output))
+        if file_exists(output) { destination = path_absolute(output) }
         boundary := ""
         if path_is_dir(state) { boundary = path_absolute(state) }
         else if path_is_dir(state_parent) { boundary = join_path(path_absolute(state_parent), basename(state)) }
