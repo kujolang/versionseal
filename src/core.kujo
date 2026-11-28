@@ -58,13 +58,15 @@ func read_payload(parsed) {
     return {"ok": true, "value": payload}
 }
 
-func artifact_metadata(path) {
+func artifact_metadata(path, maximum) {
     if path == "" { return {"ok": true, "value": null} }
     if type(path) != "string" || !path_is_file(path) || path_is_symlink(path) { return {"ok": false, "code": "unsafe_artifact", "error": "artifact must be a regular non-symlink file"} }
     bytes := file_size(path)
-    if bytes > 67108864 { return {"ok": false, "code": "artifact_too_large", "error": "artifact exceeds 64 MiB"} }
+    if bytes > maximum { return {"ok": false, "code": "artifact_too_large", "error": "artifact exceeds 64 MiB"} }
     digest := null
-    try { digest = regular_file_digest(path, 67108864) } except error {
+    read_limit := maximum
+    if read_limit == 0 { read_limit = 1 }
+    try { digest = regular_file_digest(path, read_limit) } except error {
         return {"ok": false, "code": "unsafe_artifact", "error": "artifact could not be read safely"}
     }
     return {"ok": true, "value": {"path": path, "sha256": digest["sha256"], "bytes": digest["bytes"]}}
@@ -81,7 +83,8 @@ func create_record(command, parsed, config, p) {
     if actor_field!="" && get(payload,actor_field,"")!=actor { return {"ok":false,"code":"actor_mismatch","error":"--actor must exactly match payload "+actor_field} }
     timestamp := flag(parsed, "timestamp", now_utc())
     if !valid_timestamp(timestamp) { return {"ok": false, "code": "invalid_timestamp", "error": "timestamp must be RFC 3339 UTC"} }
-    artifact := artifact_metadata(flag(parsed, "path", "")); if !artifact["ok"] { return artifact }
+    artifact := artifact_metadata(flag(parsed, "path", ""), 67108864)
+    if !artifact["ok"] { return artifact }
     if type(get(payload, "provenance", [])) != "array" { return {"ok": false, "code": "invalid_provenance", "error": "provenance must be an array"} }
     domain_error := validate_command(command, payload, artifact["value"])
     if domain_error != "" { code := "domain_validation"; if starts_with(domain_error, "unsupported:") { code = "unsupported" }; return {"ok": false, "code": code, "error": domain_error} }
@@ -121,12 +124,16 @@ func validate_record(record, p) {
     if type(artifact) == "dict" {
         path := get(artifact, "path", "")
         if path == "" { return {"ok": false, "code": "artifact_missing", "error": "bound artifact is missing or unsafe"} }
-        observed := artifact_metadata(path)
+        expected_bytes := get(artifact, "bytes", -1)
+        if type(expected_bytes) != "int" || expected_bytes < 0 || expected_bytes > 67108864 {
+            return {"ok": false, "code": "artifact_size_drift", "error": "bound artifact size is invalid or has drifted"}
+        }
+        observed := artifact_metadata(path, expected_bytes)
         if !observed["ok"] {
             if observed["code"] == "artifact_too_large" { return {"ok": false, "code": "artifact_size_drift", "error": "bound artifact size is invalid or has drifted"} }
             return {"ok": false, "code": "artifact_missing", "error": "bound artifact is missing or unsafe"}
         }
-        if get(artifact, "bytes", -1) != observed["value"]["bytes"] { return {"ok": false, "code": "artifact_size_drift", "error": "bound artifact size is invalid or has drifted"} }
+        if expected_bytes != observed["value"]["bytes"] { return {"ok": false, "code": "artifact_size_drift", "error": "bound artifact size is invalid or has drifted"} }
         if observed["value"]["sha256"] != get(artifact, "sha256", "") { return {"ok": false, "code": "checksum_drift", "error": "bound artifact checksum drift detected"} }
     }
     error := validate_command(record["command"], record["payload"], get(record, "artifact", null))
@@ -190,16 +197,29 @@ export func dispatch(command, parsed) {
     if has(p["validate_commands"], command) {
         id := flag(parsed, "id", "")
         if id != "" { loaded := load_record(state, id); if !loaded["ok"] { return loaded }; checked := validate_record(loaded["value"], p); if !checked["ok"] { return checked }; return {"ok": true, "value": {"valid": true, "id": id, "checksum": loaded["checksum"]}} }
-        listing := list_records(state, "", "", 1000); mut invalid := []
-        for record in listing["records"] { checked := validate_record(record, p); if !checked["ok"] { invalid = push(invalid, {"id": record["id"], "code": checked["code"], "error": checked["error"]}) } }
+        listing := list_records(state, "", "", 1000)
+        mut invalid := []; mut checked_count := 0
+        mut truncated := listing["truncated"]; mut artifact_budget := 268435456
+        for record in listing["records"] {
+            expected_bytes := get(get(record, "artifact", null), "bytes", -1)
+            if type(expected_bytes) == "int" && expected_bytes >= 0 && expected_bytes <= 67108864 {
+                charge := expected_bytes
+                if charge == 0 { charge = 1 }
+                if charge > artifact_budget { truncated = true; break }
+                artifact_budget = artifact_budget - charge
+            }
+            checked := validate_record(record, p)
+            checked_count = checked_count + 1
+            if !checked["ok"] { invalid = push(invalid, {"id": record["id"], "code": checked["code"], "error": checked["error"]}) }
+        }
         pending := pending_writes(state)
-        valid := len(pending["issues"]) == 0 && !pending["truncated"] && len(invalid) == 0 && len(listing["warnings"]) == 0 && !listing["truncated"]
+        valid := len(pending["issues"]) == 0 && !pending["truncated"] && len(invalid) == 0 && len(listing["warnings"]) == 0 && !truncated
         mut code := null; mut error := null
         if !valid { code = "validation_failed"; error = "one or more records failed validation" }
-        if listing["truncated"] && len(invalid) == 0 && len(listing["warnings"]) == 0 { code = "scan_incomplete"; error = "validation scan limit reached; validate remaining records by id" }
+        if truncated && len(invalid) == 0 && len(listing["warnings"]) == 0 { code = "scan_incomplete"; error = "validation scan limit reached; validate remaining records by id" }
         if len(pending["issues"]) > 0 { code = "write_incomplete"; error = "one or more write intents need recovery" }
         if pending["truncated"] { code = "scan_incomplete"; error = "write intent scan limit reached" }
-        return {"ok": valid, "code": code, "error": error, "value": {"valid": valid, "checked": len(listing["records"]), "invalid": invalid, "pending_writes": pending, "storage_warnings": listing["warnings"], "truncated": listing["truncated"]}}
+        return {"ok": valid, "code": code, "error": error, "value": {"valid": valid, "checked": checked_count, "invalid": invalid, "pending_writes": pending, "storage_warnings": listing["warnings"], "truncated": truncated}}
     }
     if has(p["export_commands"], command) {
         limit_result := bounded_int(setting(parsed, config, "limit", 1000), 1000, 1, 1000); if !limit_result["ok"] { return limit_result }

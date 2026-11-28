@@ -1,5 +1,6 @@
 from tests.support import test_root
 from src.core import dispatch
+from src.storage import save_new
 from src.args import parse_args
 from src.common import valid_timestamp
 from src.hardening import evaluate_expiry, evaluate_approval_policy
@@ -38,6 +39,26 @@ check(!dispatch("nonsense", opts(["--state",root,"--actor","alice"]))["ok"], "di
 write_file(config,"{\"limit\":2,\"actor\":\"alice\"}",true)
 check(dispatch("version",opts(["--config",config]))["ok"], "valid typed config remains supported")
 check(len(opts(["--limit="])["errors"]) == 1, "empty equals flag rejected")
+
+attachment := root + "-manifest.txt"
+sparse := spawn_process(["dd","if=/dev/zero","of=" + attachment,"bs=1","count=0","seek=67108864"],{"timeout_ms":5000,"max_output_bytes":4096})
+check(sparse.exitcode == 0,"create sparse artifact fixture")
+if sparse.exitcode == 0 {
+    bounded_state := root + "-artifact-check"
+    check(dispatch("init",opts(["--state",bounded_state]))["ok"],"initialize artifact inspection fixture")
+    digest := regular_file_digest(attachment,67108864)
+    for index in range(5) {
+        id := "approve-bound-" + to_string(index)
+        approved := {"schema_version":"1.0.0","tool_version":"0.3.0","contract_version":"1.0.0","id":id,
+            "record_type":"decision","command":"approve","actor":"alice","created_at":"2026-09-22T00:00:00Z","provenance":[],
+            "artifact":{"path":attachment,"sha256":digest["sha256"],"bytes":digest["bytes"]},
+            "payload":{"human_actor":"alice","package_id":"package-one","package_version":"1","manifest_checksum":digest["sha256"],"destination":"local","action":"publish"}}
+        check(save_new(bounded_state,approved)["ok"],"write immutable approval fixture")
+    }
+    bounded := dispatch("validate",opts(["--state",bounded_state]))
+    check(!bounded["ok"] && bounded["code"] == "scan_incomplete" && bounded["value"]["checked"] == 4,"bulk validation stops before the fifth hash")
+    check(dispatch("verify",opts(["--state",bounded_state,"--id","approve-bound-4"]))["ok"],"remaining attachment validates by ID")
+}
 
 print(to_string(passed) + " passed; " + to_string(failed) + " failed")
 if failed > 0 { exit(1) }

@@ -21,6 +21,11 @@ next := list_records(root, "", page["next_after"], 1000)
 check(!next["truncated"] && len(page["records"]) + len(next["records"]) == 160, "byte limited cursor covers all records")
 check(!dispatch("validate",opts(["--state",root]))["ok"], "incomplete validation fails closed")
 check(!dispatch("doctor",opts(["--state",root]))["ok"], "incomplete doctor fails closed")
+filtered := list_records(root, "request", "", 1000)
+check(filtered["truncated"] && len(filtered["records"]) == 0, "filtered records consume the read budget")
+filtered_rest := list_records(root, "request", filtered["next_after"], 1000)
+check(!filtered_rest["truncated"] && filtered["scanned"] + filtered_rest["scanned"] == 160, "filtered continuation visits all candidates")
+
 for name in list_dir(root + "/records") { delete_file(root + "/records/" + name) }
 for index in range(0, 1100) { write_file(root + "/records/reject-" + to_string(10000 + index) + ".json", "{", true) }
 corrupt := list_records(root,"","",1000)

@@ -225,7 +225,7 @@ export func save_new(state, record) {
     return {"ok": true, "value": {"path": new_path, "checksum": new_checksum}}
 }
 
-export func load_record(state, id) {
+func read_record(state, id, include_checksum) {
     if !safe_id(id) { return {"ok": false, "code": "unsafe_id", "error": "unsafe record id"} }
     state_error := validate_state_path(state); if state_error != "" { return {"ok": false, "code": "unsafe_state", "error": state_error} }
     dir := records_dir(state); if is_symlink(dir) || (file_exists(dir) && !path_is_dir(dir)) { return {"ok": false, "code": "unsafe_state", "error": "records path must be a regular directory"} }
@@ -242,16 +242,28 @@ export func load_record(state, id) {
     }
     contents := ""
     try { contents = text_file_read(path, 1048576) } except error {
-        return {"ok": false, "code": "read_failed", "error": "record could not be read safely: " + id}
+        return {"ok": false, "code": "read_failed", "error": "record could not be read safely: " + id, "bytes": 1048576}
     }
-    parsed := parse_object(contents, "record " + id); if !parsed["ok"] { return parsed }
-    if get(parsed["value"], "id", "") != id { return {"ok": false, "code": "id_mismatch", "error": "record id does not match filename"} }
-    return {"ok": true, "value": parsed["value"], "checksum": sha256(contents), "bytes": utf8_size(contents)}
+    bytes := utf8_size(contents)
+    parsed := parse_object(contents, "record " + id)
+    if !parsed["ok"] { parsed["bytes"] = bytes; return parsed }
+    if get(parsed["value"], "id", "") != id { return {"ok": false, "code": "id_mismatch", "error": "record id does not match filename", "bytes": bytes} }
+    result := {"ok": true, "value": parsed["value"], "bytes": bytes}
+    if include_checksum { result["checksum"] = sha256(contents) }
+    return result
+}
+
+export func load_record(state, id) {
+    result := read_record(state, id, true)
+    if !result["ok"] && has_key(result, "bytes") == 1 {
+        return {"ok": false, "code": result["code"], "error": result["error"]}
+    }
+    return result
 }
 
 export func list_records(state, kind, after, limit) {
     mut records := []; mut warnings := []; mut truncated := false
-    mut scanned := 0; mut bytes := 0; mut next_after := after
+    mut scanned := 0; mut bytes := 0; mut observed_bytes := 0; mut next_after := after
     state_error := validate_state_path(state); if state_error != "" { return {"records": records, "warnings": [{"id": "", "code": "unsafe_state", "error": state_error}], "truncated": false} }
     dir := records_dir(state); if is_symlink(dir) || (file_exists(dir) && !path_is_dir(dir)) { return {"records": records, "warnings": [{"id": "", "code": "unsafe_state", "error": "records path must be a regular directory"}], "truncated": false} }; if !path_is_dir(dir) { return {"records": records, "warnings": warnings, "truncated": false} }
     // Keep one lookahead beyond the scan budget and one possible cursor file.
@@ -262,8 +274,9 @@ export func list_records(state, kind, after, limit) {
         if ends_with(name, ".json") {
             id := substring(name, 0, len(name) - 5)
             if after == "" || id > after {
-                if scanned >= 1000 || len(records) >= limit { truncated = true; break }
-                loaded := load_record(state, id)
+                if scanned >= 1000 || len(records) >= limit || observed_bytes >= 8388608 { truncated = true; break }
+                loaded := read_record(state, id, false)
+                observed_bytes = observed_bytes + get(loaded, "bytes", 0)
                 if loaded["ok"] {
                     record := loaded["value"]
                     if kind == "" || get(record, "record_type", "") == kind {
