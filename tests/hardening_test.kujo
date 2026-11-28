@@ -14,4 +14,11 @@ check(!merge_replicas(left,[{"id":"approval-one","origin_host":"host-b","replica
 check(!verify_signature({}, fixture["signature"], fixture)["ok"], "signature rejects non-text message")
 bad_key := {"offline":true,"algorithm":"rsa-sha256","public_key":"fixture invalid PEM"}
 check(!verify_signature(fixture["message"],fixture["signature"],bad_key)["ok"], "invalid RSA key returns a failure")
-check(contention_result("macos",32,32)["ok"],"contention receipt");print(to_string(pass)+" passed; "+to_string(fail)+" failed");if fail>0{exit(1)}
+check(contention_result("macos",32,32)["ok"],"contention receipt")
+hmac_key := "fixture-verification-key"
+hmac_adapter := {"offline":true,"algorithm":"hmac-sha256","verification_key":hmac_key}
+hmac_signature := hmac_sha256(hmac_key,"fixture message")
+check(verify_signature("fixture message",hmac_signature,hmac_adapter)["ok"],"valid HMAC")
+check(!verify_signature("changed message",hmac_signature,hmac_adapter)["ok"],"changed HMAC message rejected")
+check(!verify_signature("fixture message",upper(hmac_signature),hmac_adapter)["ok"],"uppercase signature encoding remains invalid")
+print(to_string(pass)+" passed; "+to_string(fail)+" failed");if fail>0{exit(1)}
