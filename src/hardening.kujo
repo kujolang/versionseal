@@ -64,6 +64,49 @@ export func evaluate_approval_policy(policy, decisions) {
 
 export func evaluate_expiry(expires_at,current_time){if !valid_timestamp(expires_at)||!valid_timestamp(current_time){return {"ok":false,"error":"expires_at and injected current_time must be RFC 3339 UTC"}};return {"ok":true,"expired":timestamp_key(current_time)>=timestamp_key(expires_at),"expires_at":expires_at,"evaluated_at":current_time,"clock":"injected"}}
 
-export func merge_replicas(left,right){if type(left)!="array"||type(right)!="array"||len(left)+len(right)>10000{return {"ok":false,"error":"replicas must be bounded arrays"}};mut merged:={};mut conflicts:=[];for record in concat(left,right){id:=get(record,"id","");host:=get(record,"origin_host","");version:=get(record,"replica_version",0);if type(id)!="string"||id==""||len(id)>128||type(host)!="string"||host==""||len(host)>256||type(version)!="int"||version<1{return {"ok":false,"error":"replicated records require id, origin_host, and replica_version"}};if has_key(merged,id)==0{merged[id]=record}else{existing:=merged[id];if get(record,"record_type","")=="revoke"&&get(existing,"record_type","")!="revoke"{merged[id]=record}else if get(existing,"record_type","")=="revoke"&&get(record,"record_type","")!="revoke"{}else if canonical_json(existing)!=canonical_json(record){if version>get(existing,"replica_version",0){merged[id]=record}else if version==get(existing,"replica_version",0){conflicts=push(conflicts,{"id":id,"left_host":get(existing,"origin_host",""),"right_host":host,"reason":"equal-version-divergence"})}}}};mut records:=[];for id in sort(keys(merged)){records=push(records,merged[id])};return {"ok":len(conflicts)==0,"records":records,"conflicts":conflicts,"revocation_precedence":true}}
+export func merge_replicas(left, right) {
+    if type(left) != "array" || type(right) != "array" || len(left) + len(right) > 10000 {
+        return {"ok": false, "error": "replicas must be bounded arrays"}
+    }
+    mut merged := {}
+    mut conflicts := []
+    for record in concat(left, right) {
+        id := get(record, "id", "")
+        host := get(record, "origin_host", "")
+        version := get(record, "replica_version", 0)
+        if type(id) != "string" || id == "" || len(id) > 128 || type(host) != "string" || host == "" || len(host) > 256 || type(version) != "int" || version < 1 {
+            return {"ok": false, "error": "replicated records require id, origin_host, and replica_version"}
+        }
+        if has_key(merged, id) == 0 {
+            merged[id] = record
+            continue
+        }
+
+        existing := merged[id]
+        revoked := get(record, "record_type", "") == "revoke"
+        existing_revoked := get(existing, "record_type", "") == "revoke"
+        if revoked != existing_revoked {
+            if revoked { merged[id] = record }
+            continue
+        }
+
+        existing_version := get(existing, "replica_version", 0)
+        if version > existing_version {
+            merged[id] = record
+        } else if version == existing_version && canonical_json(existing) != canonical_json(record) {
+            conflicts = push(conflicts, {
+                "id": id,
+                "left_host": get(existing, "origin_host", ""),
+                "right_host": host,
+                "reason": "equal-version-divergence"
+            })
+        }
+    }
+    mut records := []
+    for id in sort(keys(merged)) {
+        records = push(records, merged[id])
+    }
+    return {"ok": len(conflicts) == 0, "records": records, "conflicts": conflicts, "revocation_precedence": true}
+}
 
 export func contention_result(platform,attempted,stored){if !has(["linux","macos","windows"],platform)||attempted<2||stored!=attempted{return {"ok":false,"error":"contention benchmark failed or platform unsupported"}};return {"ok":true,"platform":platform,"records":stored}}

@@ -10,6 +10,10 @@ check(!evaluate_approval_policy({"quorum":1},[{"decision":"approve","actor":42,"
 check(!evaluate_approval_policy({"quorum":2},[decisions[0],decisions[0]])["approved"],"duplicate actor cannot satisfy quorum")
 revoked := [{"id":"approval-one","record_type":"revoke","origin_host":"host-a","replica_version":1}]
 check(!merge_replicas(revoked,right)["ok"],"divergent equal-version revocations conflict")
+upgraded := [{"id":"approval-one","record_type":"decision","origin_host":"host-b","replica_version":2}]
+check(merge_replicas(left, upgraded)["records"] == upgraded, "newer record replaces older replica")
+check(merge_replicas(upgraded, left)["records"] == upgraded, "older record cannot replace newer replica")
+check(merge_replicas(upgraded, revoked)["records"] == revoked, "revocation precedes a newer decision")
 check(!merge_replicas(left,[{"id":"approval-one","origin_host":"host-b","replica_version":"2"}])["ok"],"replica version is an integer")
 check(!verify_signature({}, fixture["signature"], fixture)["ok"], "signature rejects non-text message")
 bad_key := {"offline":true,"algorithm":"rsa-sha256","public_key":"fixture invalid PEM"}
