@@ -13,6 +13,12 @@ check(!merge_replicas(revoked,right)["ok"],"divergent equal-version revocations 
 upgraded := [{"id":"approval-one","record_type":"decision","origin_host":"host-b","replica_version":2}]
 check(merge_replicas(left, upgraded)["records"] == upgraded, "newer record replaces older replica")
 check(merge_replicas(upgraded, left)["records"] == upgraded, "older record cannot replace newer replica")
+divergent := [{"id":"approval-one","record_type":"decision","origin_host":"host-c","replica_version":1}]
+older_first := merge_replicas(concat(left, divergent), upgraded)
+newer_first := merge_replicas(upgraded, concat(left, divergent))
+check(!older_first["ok"] && older_first == newer_first, "a newer version does not hide prior replica divergence")
+check(merge_replicas(upgraded, concat(left, left))["ok"], "identical historic duplicates do not conflict")
+
 check(merge_replicas(upgraded, revoked)["records"] == revoked, "revocation precedes a newer decision")
 check(!merge_replicas(left,[{"id":"approval-one","origin_host":"host-b","replica_version":"2"}])["ok"],"replica version is an integer")
 check(!verify_signature({}, fixture["signature"], fixture)["ok"], "signature rejects non-text message")

@@ -69,6 +69,7 @@ export func merge_replicas(left, right) {
         return {"ok": false, "error": "replicas must be bounded arrays"}
     }
     mut merged := {}
+    mut observed := {}
     mut conflicts := []
     for record in concat(left, right) {
         id := get(record, "id", "")
@@ -77,13 +78,25 @@ export func merge_replicas(left, right) {
         if type(id) != "string" || id == "" || len(id) > 128 || type(host) != "string" || host == "" || len(host) > 256 || type(version) != "int" || version < 1 {
             return {"ok": false, "error": "replicated records require id, origin_host, and replica_version"}
         }
+        revoked := get(record, "record_type", "") == "revoke"
+        rank := to_json([id, revoked, version])
+        if has_key(observed, rank) == 0 {
+            observed[rank] = record
+        } else if canonical_json(observed[rank]) != canonical_json(record) {
+            conflicts = push(conflicts, {
+                "id": id,
+                "left_host": observed[rank]["origin_host"],
+                "right_host": host,
+                "reason": "equal-version-divergence"
+            })
+        }
+
         if has_key(merged, id) == 0 {
             merged[id] = record
             continue
         }
 
         existing := merged[id]
-        revoked := get(record, "record_type", "") == "revoke"
         existing_revoked := get(existing, "record_type", "") == "revoke"
         if revoked != existing_revoked {
             if revoked { merged[id] = record }
@@ -93,13 +106,6 @@ export func merge_replicas(left, right) {
         existing_version := get(existing, "replica_version", 0)
         if version > existing_version {
             merged[id] = record
-        } else if version == existing_version && canonical_json(existing) != canonical_json(record) {
-            conflicts = push(conflicts, {
-                "id": id,
-                "left_host": get(existing, "origin_host", ""),
-                "right_host": host,
-                "reason": "equal-version-divergence"
-            })
         }
     }
     mut records := []
