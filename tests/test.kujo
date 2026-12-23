@@ -17,7 +17,7 @@ bad:=root+"/bad.json";write_file(bad,"{",true);check(!dispatch("approve",opts(["
 future:=root+"/future.json";write_file(future,"{\"schema_version\":\"2.0.0\"}",true);check(!dispatch("approve",opts(["--state",root,"--input",future,"--actor","fixture-human"]))["ok"],"schema major")
 check(dispatch("approve",opts(["--state",root,"--input",input,"--path",manifest,"--actor","fixture-human","--dry-run"]))["value"]["dry_run"],"dry run")
 check(dispatch("doctor",opts(["--state",root]))["value"]["healthy"],"doctor")
-check(dispatch("version",opts([]))["value"]["version"]=="0.3.0","version")
+check(dispatch("version",opts([]))["value"]["version"]=="0.3.1","version")
 release_version:=trim(read_file("VERSION"))
 check(release_version==dispatch("version",opts([]))["value"]["version"],"release version matches runtime")
 record_schema:=parse_json(read_file("schemas/record.schema.json"))

@@ -1,6 +1,6 @@
 # VersionSeal
 
-[![Version](https://img.shields.io/badge/version-0.3.0-black)](VERSION)
+[![Version](https://img.shields.io/badge/version-0.3.1-black)](VERSION)
 [![License](https://img.shields.io/badge/license-MIT-lightgrey)](LICENSE)
 [![built with Kujo](https://img.shields.io/badge/built%20with-Kujo-white.svg)](https://github.com/kujolang/kujo)
 [![CI](https://github.com/kujolang/versionseal/actions/workflows/validate.yml/badge.svg)](https://github.com/kujolang/versionseal/actions/workflows/validate.yml)
@@ -13,9 +13,9 @@ VersionSeal provides immutable records, append-only audit events, atomic writes,
 
 See the [production review](docs/PRODUCTION_READINESS_REVIEW.md) and completed [hardening worklist](docs/NEXT_SESSION.md).
 
-## Version 0.3.0
+## Version 0.3.1
 
-Adds interrupted-write recovery, stronger immutable storage and validation, and bounded directory-name paging. Requires Kujo 1.5.0 or newer. Existing 0.1.0 and 0.2.0 records remain supported; upgrade all writers before using recovery. See the [changelog](CHANGELOG.md) and [recovery guide](docs/recovery.md).
+Protects managed state during export and retains interrupted-write recovery, stronger immutable storage and validation, and bounded directory-name paging. Requires Kujo 1.5.0 or newer. Existing 0.1.0, 0.2.0 and 0.3.0 records remain supported; upgrade all writers before using recovery. See the [changelog](CHANGELOG.md) and [recovery guide](docs/recovery.md).
 
 ## Quick install
 
@@ -70,4 +70,4 @@ Interrupted writes can be inspected with `recover --id ID --dry-run` and complet
 
 ### Runtime requirement
 
-Kujo **1.5.0 or newer** is required for bounded directory-name pages and the upstream interpreter lexical-scope fix. CI pins the 1.5.0 source commit `cc2d7dbb59a8dc05f00d629e100932f56f4062f6`. Set `KUJO_BIN` to override the installed runtime; validation and the launcher otherwise prefer `kujo` on PATH. Record, history, and configuration formats remain unchanged.
+Kujo **1.5.0 or newer** is required for bounded directory-name pages and the upstream interpreter lexical-scope fix. CI verifies the official Kujo 1.11.0 release. Set `KUJO_BIN` to override the installed runtime; validation and the launcher otherwise prefer `kujo` on PATH. Record, history, and configuration formats remain unchanged.

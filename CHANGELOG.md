@@ -1,7 +1,8 @@
 # Changelog
 
-## Unreleased
+## 0.3.1 - 2026-12-23
 
+- Verify compatibility with Kujo 1.11.0 and run CI against the checksum-verified release.
 - Protect the selected state’s records, history, locks, and metadata from export writes, even with `--force`.
 - Use bounded regular-file reads and derive artifact length and checksum from the same opened file.
 - Verify original 0.1.0 approval record IDs and types using their released format.

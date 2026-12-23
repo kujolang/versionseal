@@ -1,6 +1,6 @@
 [package]
 name = "versionseal"
-version = "0.3.0"
+version = "0.3.1"
 description = "Kujo-native exact-version human approval and checksum verification"
 license = "MIT"
 authors = ["Kujolang <contact@kujolang.ai>"]
